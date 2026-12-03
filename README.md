@@ -1640,6 +1640,73 @@ No simplifiques el diseño por comodidad.
 
 Quiero que la primera versión ya parezca el sitio web real de un producto ClimateTech europeo de alto nivel.
 
+## Formulario de demostración
+
+El formulario `DemoForm` hace `POST /api/demo` con JSON y solo mira `response.ok`. Esa ruta
+(`src/routes/api/demo.ts`) es un proxy delgado; la lógica (validación, petición saliente y
+traducción de respuestas) está en `src/server/demo-proxy.ts`, con pruebas en
+`src/server/demo-proxy.test.ts` (`npm test`).
+
+```text
+navegador -> Worker (/api/demo) -> Cloudflare Access (token de servicio) -> túnel -> API del VPS
+                                                         POST {LANDING_API_URL}/solicitudes-demo
+```
+
+La API del VPS guarda la solicitud y envía los correos por nuestro servidor de correo. El Worker ya
+no envía nada por su cuenta.
+
+### Variables del Worker
+
+| Nombre | Qué es |
+|---|---|
+| `LANDING_API_URL` | URL base de la API en el VPS, **obligatoriamente `https://`** (el secreto de Access viaja en cabeceras); se le añade `/solicitudes-demo` |
+| `CF_ACCESS_CLIENT_ID` | Client ID del token de servicio de Cloudflare Access |
+| `CF_ACCESS_CLIENT_SECRET` | Client Secret de ese token |
+
+Las tres deben crearse como **secrets** (Settings > Variables and Secrets > tipo *Secret*, o
+`npx wrangler secret put NOMBRE`), **no como vars**: Workers Builds sobrescribe las vars con lo que
+diga la configuración del repositorio en cada despliegue y las perderías. Sin las tres (o con una `LANDING_API_URL` que no empiece por `https://`), `/api/demo`
+responde `503 {"ok": false, "error": "Service not configured"}` y registra en el log cuáles faltan
+(solo el nombre, nunca el valor).
+
+**Borra `RESEND_API_KEY` y `DEMO_FROM_EMAIL` del Worker** (y `DEMO_TO_EMAIL` si existiera): ya no se
+usan y no deben quedarse guardadas.
+
+### Respuestas de `/api/demo`
+
+| Situación | Respuesta |
+|---|---|
+| Cuerpo no es JSON | `400` `Invalid JSON body` |
+| Campo `website` (honeypot) relleno | `200` `{"ok": true}` sin reenviar nada |
+| Faltan obligatorios (`nombre`, `apellidos`, `organizacion`, `email`, `tipo`), email inválido o caracteres de control (mismas reglas que la API) | `400`, sin llamar a la API |
+| Falta alguna de las tres variables | `503` `Service not configured` |
+| La API responde 2xx | `200` `{"ok": true}` |
+| La API responde 400, 413 o 422 | `400` `Invalid request` |
+| La API responde 429 | `429` `Too many requests`, con su `Retry-After` |
+| La API responde 403 (token de Access), 503, otro código o una redirección de Access, timeout (10 s) o error de red | `502` `Upstream error` |
+
+Nunca se devuelve el cuerpo ni el detalle de lo que contestó la API.
+
+### Probar en local
+
+```sh
+npm run dev
+curl -i -X POST localhost:<puerto>/api/demo -H 'Content-Type: application/json' \
+  -d '{"nombre":"Ana","apellidos":"García","organizacion":"Org","email":"ana@example.org","tipo":"Administración"}'
+```
+
+- **Sin las variables** responde `503` (comportamiento esperado).
+- **Con ellas**, apuntando a la API en desarrollo, expórtalas antes de arrancar:
+
+  ```sh
+  LANDING_API_URL=http://localhost:8000 CF_ACCESS_CLIENT_ID=x CF_ACCESS_CLIENT_SECRET=x npm run dev
+  ```
+
+  La API en desarrollo arranca con `ACCESS_DESACTIVADO` y no exige el token de Access, así que los
+  valores de las dos últimas variables pueden ser cualquiera, pero **no pueden estar vacías**.
+
+`<puerto>` es el que imprime `npm run dev`.
+
 This project was built with [Lovable](https://lovable.dev).
 
 ## Build with Lovable
