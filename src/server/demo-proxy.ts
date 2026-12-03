@@ -285,26 +285,15 @@ export async function handleDemoRequest(
     AbortSignal.timeout(timeoutMs),
   );
 
-  // TEMPORAL (diagnóstico de la preview, 03/12): quitar antes de fusionar.
-  const diag = request.headers.get("x-diagnostico") === "1";
   try {
     const upstream = await fetchImpl(url, init);
     if (!(upstream.status >= 200 && upstream.status < 300)) {
       console.error(`Demo upstream responded with status ${upstream.status}`);
     }
-    const res = translateUpstreamResponse(upstream);
-    if (diag) {
-      res.headers.set("X-Upstream-Status", String(upstream.status));
-      res.headers.set("X-Upstream-Server", upstream.headers.get("server") ?? "");
-      res.headers.set("X-Upstream-Cf-Ray", upstream.headers.get("cf-ray") ?? "");
-      res.headers.set("X-Upstream-Location", (upstream.headers.get("location") ?? "").slice(0, 80));
-    }
-    return res;
+    return translateUpstreamResponse(upstream);
   } catch (error) {
     const kind = error instanceof Error ? error.name : "UnknownError";
     console.error(`Demo upstream request failed: ${kind}`);
-    const res = json({ ok: false, error: "Upstream error" }, 502);
-    if (diag) res.headers.set("X-Upstream-Status", `error:${kind}`);
-    return res;
+    return json({ ok: false, error: "Upstream error" }, 502);
   }
 }
