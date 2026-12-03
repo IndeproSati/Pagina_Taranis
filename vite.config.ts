@@ -8,8 +8,14 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import type { NitroConfig } from "nitro/types";
 
 // Nitro supports Wrangler options beyond the wrapper's narrower Cloudflare type.
+// `global_fetch_strictly_public`: sin él, el fetch del Worker a un hostname de su misma zona
+// (/api/demo → landing-api.taranisapp.es) va directo al "origen" y no pasa por Access ni por el
+// túnel: Cloudflare devuelve 522. Con él se trata como una petición pública normal.
 const cloudflare: NitroConfig["cloudflare"] = {
-  wrangler: { previews: {} },
+  wrangler: {
+    previews: {},
+    compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"],
+  },
 };
 
 export default defineConfig({
