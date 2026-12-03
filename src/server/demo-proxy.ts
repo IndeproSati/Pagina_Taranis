@@ -39,14 +39,37 @@ export type DemoConfig = {
 
 export const UPSTREAM_TIMEOUT_MS = 10_000;
 
-/** Lee del entorno del proceso exactamente las tres variables del proxy. */
-export function envFromProcess(
-  processEnv: Record<string, string | undefined> = process.env,
+type EnvSource = Record<string, unknown> | undefined;
+
+/** Primer valor de texto no vacío de `key` entre las fuentes, en orden. */
+function firstString(sources: EnvSource[], key: string): string | undefined {
+  for (const source of sources) {
+    const value = source?.[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return undefined;
+}
+
+/**
+ * Lee exactamente las tres variables del proxy, en este orden:
+ *
+ * 1. `globalThis.__env__`: el `env` de Cloudflare (vars y secrets del Worker). El handler de
+ *    Nitro para Cloudflare lo asigna en cada petición, antes de llegar a la ruta. En el runtime
+ *    real `process.env` llegó vacío aunque los secretos existían (preview del 03/12).
+ * 2. `process.env`: desarrollo local (`vite dev`, Node) y pruebas.
+ *
+ * Se llama en cada petición, nunca al importar el módulo.
+ */
+export function envFromRuntime(
+  sources: EnvSource[] = [
+    (globalThis as { __env__?: Record<string, unknown> }).__env__,
+    process.env,
+  ],
 ): DemoProxyEnv {
   return {
-    LANDING_API_URL: processEnv["LANDING_API_URL"],
-    CF_ACCESS_CLIENT_ID: processEnv["CF_ACCESS_CLIENT_ID"],
-    CF_ACCESS_CLIENT_SECRET: processEnv["CF_ACCESS_CLIENT_SECRET"],
+    LANDING_API_URL: firstString(sources, "LANDING_API_URL"),
+    CF_ACCESS_CLIENT_ID: firstString(sources, "CF_ACCESS_CLIENT_ID"),
+    CF_ACCESS_CLIENT_SECRET: firstString(sources, "CF_ACCESS_CLIENT_SECRET"),
   };
 }
 

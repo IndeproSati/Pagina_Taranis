@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { envFromProcess, handleDemoRequest, type DemoProxyEnv, type FetchLike } from "./demo-proxy";
+import { envFromRuntime, handleDemoRequest, type DemoProxyEnv, type FetchLike } from "./demo-proxy";
 
 const ENV: DemoProxyEnv = {
   LANDING_API_URL: "https://api.example.test",
@@ -201,42 +201,70 @@ describe("cabeceras del navegador", () => {
   });
 });
 
-describe("envFromProcess", () => {
+describe("envFromRuntime", () => {
+  const g = globalThis as { __env__?: Record<string, unknown> | undefined };
+  const CF = {
+    LANDING_API_URL: "https://cf.test",
+    CF_ACCESS_CLIENT_ID: "cf-id",
+    CF_ACCESS_CLIENT_SECRET: "cf-secret",
+  };
+
   it("lee exactamente las tres variables y ninguna más", () => {
-    const entorno = {
-      LANDING_API_URL: "https://a.test",
-      CF_ACCESS_CLIENT_ID: "id",
-      CF_ACCESS_CLIENT_SECRET: "sec",
-      RESEND_API_KEY: "no",
-      OTRA: "no",
-    };
-    expect(envFromProcess(entorno)).toEqual({
-      LANDING_API_URL: "https://a.test",
-      CF_ACCESS_CLIENT_ID: "id",
-      CF_ACCESS_CLIENT_SECRET: "sec",
-    });
+    const entorno = { ...CF, RESEND_API_KEY: "no", OTRA: "no" };
+    expect(envFromRuntime([entorno])).toEqual(CF);
   });
 
-  it("por defecto lee process.env", () => {
+  it("prefiere el env de Cloudflare (globalThis.__env__) a process.env", () => {
+    const antes = g.__env__;
+    g.__env__ = { ...CF };
+    vi.stubEnv("LANDING_API_URL", "https://proceso.test");
+    try {
+      expect(envFromRuntime()).toEqual(CF);
+    } finally {
+      g.__env__ = antes;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("con process.env vacío (como en el Worker) basta el env de Cloudflare", () => {
+    expect(envFromRuntime([{ ...CF }, {}])).toEqual(CF);
+  });
+
+  it("sin env de Cloudflare cae a process.env (desarrollo local)", () => {
+    const antes = g.__env__;
+    g.__env__ = undefined;
     vi.stubEnv("LANDING_API_URL", "https://real.test");
     vi.stubEnv("CF_ACCESS_CLIENT_ID", "real-id");
     vi.stubEnv("CF_ACCESS_CLIENT_SECRET", "real-secret");
-    expect(envFromProcess()).toEqual({
-      LANDING_API_URL: "https://real.test",
-      CF_ACCESS_CLIENT_ID: "real-id",
-      CF_ACCESS_CLIENT_SECRET: "real-secret",
-    });
-    vi.unstubAllEnvs();
+    try {
+      expect(envFromRuntime()).toEqual({
+        LANDING_API_URL: "https://real.test",
+        CF_ACCESS_CLIENT_ID: "real-id",
+        CF_ACCESS_CLIENT_SECRET: "real-secret",
+      });
+    } finally {
+      g.__env__ = antes;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("ignora valores vacíos o que no son texto y prueba la siguiente fuente", () => {
+    expect(
+      envFromRuntime([
+        { LANDING_API_URL: "  ", CF_ACCESS_CLIENT_ID: 42, CF_ACCESS_CLIENT_SECRET: { x: 1 } },
+        { ...CF },
+      ]),
+    ).toEqual(CF);
   });
 
   it("sin variables, todo undefined (y el proxy responde 503)", async () => {
-    expect(envFromProcess({})).toEqual({
+    expect(envFromRuntime([undefined, {}])).toEqual({
       LANDING_API_URL: undefined,
       CF_ACCESS_CLIENT_ID: undefined,
       CF_ACCESS_CLIENT_SECRET: undefined,
     });
     const res = await handleDemoRequest(post(VALID), {
-      env: envFromProcess({}),
+      env: envFromRuntime([undefined, {}]),
       fetchImpl: makeFetch(upstream(201)),
     });
     expect(res.status).toBe(503);
